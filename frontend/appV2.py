@@ -1,26 +1,22 @@
+import asyncio
+import sys
+from collections import Counter
+from pathlib import Path
 
 import streamlit as st
-import sys
-import asyncio
-from pathlib import Path
-from collections import Counter
-
-# --------------------------------------------------
-# CONFIGURATION
-# --------------------------------------------------
 
 st.set_page_config(
     page_title="DocuMind AI",
     page_icon="📚",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
 DATA_DIR.mkdir(exist_ok=True)
-
-sys.path.append(str(ROOT_DIR))
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from rag.vector_store import collection
 from rag.pipeline import process_document
@@ -28,626 +24,414 @@ from rag.generation import ask_document
 from mcp_server.gemini_mcp_client import run_mcp_assistant
 
 
-# --------------------------------------------------
-# CUSTOM CSS
-# --------------------------------------------------
+# --------------------------- Styling ---------------------------
 
-st.markdown("""
-<style>
+st.markdown(
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
 
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    html, body, [class*="css"] { font-family: Inter, sans-serif; }
+    .stApp {
+        background:
+          radial-gradient(circle at 88% 0%, rgba(112, 30, 175, .30), transparent 32%),
+          linear-gradient(135deg, #090b1b 0%, #10102a 55%, #0b1020 100%);
+        color: #f4f5ff;
+    }
+    [data-testid="stSidebar"] {
+        background: #101126;
+        border-right: 1px solid #252747;
+    }
+    [data-testid="stSidebar"] p, [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] span { color: #c7c9df !important; }
+    [data-testid="stSidebar"] h1 { color: #fff !important; }
 
-html, body, [class*="css"] {
-    font-family: 'Inter', sans-serif;
-}
+    .hero-title {
+        color: #f5f4ff; font-size: clamp(28px, 3vw, 46px);
+        line-height: 1.15; font-weight: 800; margin: 4px 0 24px;
+    }
+    .hero-title span {
+        background: linear-gradient(90deg, #54dff2, #bd7cff);
+        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .muted { color: #a8acc8; }
+    .panel {
+        background: rgba(22, 23, 53, .92);
+        border: 1px solid #303258; border-radius: 18px;
+        padding: 20px; min-height: 100%;
+        box-shadow: 0 12px 32px rgba(0,0,0,.12);
+    }
+    .metric-panel {
+        background: rgba(23, 25, 57, .94);
+        border: 1px solid #303258; border-radius: 17px;
+        padding: 17px 22px; min-height: 96px;
+    }
+    .metric-label { color: #aeb2d0; font-size: 14px; }
+    .metric-value { font-size: 30px; font-weight: 800; margin-top: 2px; }
+    .cyan { color: #58e2f1; }
+    .violet { color: #c39aff; }
+    .pink { color: #f59acb; }
 
-.stApp {
-    background: #0B1020;
-    color: #F1F5F9;
-}
-
-[data-testid="stSidebar"] {
-    background: #111827;
-    border-right: 1px solid #273449;
-}
-
-[data-testid="stSidebar"] h1 {
-    color: #A78BFA;
-}
-
-.main-title {
-    font-size: 34px;
-    font-weight: 800;
-    color: #F8FAFC;
-    margin-bottom: 4px;
-}
-
-.subtitle {
-    color: #94A3B8;
-    font-size: 14px;
-    margin-bottom: 25px;
-}
-
-.section-title {
-    color: #F1F5F9;
-    font-size: 23px;
-    font-weight: 700;
-    margin-top: 15px;
-}
-
-.metric-card {
-    background: linear-gradient(135deg, #182238, #111827);
-    border: 1px solid #334155;
-    border-radius: 14px;
-    padding: 22px;
-    min-height: 125px;
-}
-
-.metric-label {
-    color: #94A3B8;
-    font-size: 13px;
-}
-
-.metric-value {
-    color: #F8FAFC;
-    font-size: 30px;
-    font-weight: 800;
-    margin-top: 8px;
-}
-
-.info-card {
-    background: #151F32;
-    border: 1px solid #334155;
-    padding: 18px;
-    border-radius: 13px;
-    margin-bottom: 12px;
-}
-
-[data-testid="stMetric"] {
-    background: #151F32;
-    border: 1px solid #334155;
-    border-radius: 12px;
-    padding: 15px;
-}
-
-.stButton > button {
-    background: linear-gradient(90deg, #7C3AED, #6366F1);
-    color: white;
-    border: none;
-    border-radius: 9px;
-    font-weight: 600;
-    min-height: 42px;
-}
-
-.stButton > button:hover {
-    border: 1px solid #A78BFA;
-    color: white;
-    background: #6D28D9;
-}
-
-.stTextInput input, .stTextArea textarea {
-    background: #151F32;
-    color: #F8FAFC;
-    border: 1px solid #334155;
-    border-radius: 9px;
-}
-
-[data-testid="stFileUploader"] {
-    background: #151F32;
-    border: 1px dashed #7C3AED;
-    border-radius: 13px;
-    padding: 15px;
-}
-
-hr {
-    border-color: #334155;
-}
-
-.footer {
-    text-align: center;
-    color: #64748B;
-    font-size: 12px;
-    padding: 25px 0;
-}
-
-</style>
-""", unsafe_allow_html=True)
+    .stButton > button {
+        color: #fff; border: 0; border-radius: 10px;
+        font-weight: 650; min-height: 42px;
+        background: linear-gradient(100deg, #7838e9, #c51b91);
+    }
+    .stButton > button:hover {
+        color: #fff; border: 1px solid #5ce4f3;
+        background: linear-gradient(100deg, #8b49f5, #d52aa1);
+    }
+    .stTextInput input, .stTextArea textarea, [data-baseweb="select"] > div {
+        background: #11132d !important; color: #f4f5ff !important;
+        border: 1px solid #3b3e69 !important; border-radius: 10px !important;
+    }
+    [data-testid="stFileUploader"] {
+        background: #171936; border: 1px dashed #39d9ef;
+        border-radius: 16px; padding: 12px;
+    }
+    [data-testid="stMetric"] {
+        background: rgba(23,25,57,.94); border: 1px solid #303258;
+        border-radius: 16px; padding: 16px 20px;
+    }
+    [data-testid="stMetricLabel"] { color: #aeb2d0 !important; }
+    [data-testid="stMetricValue"] { color: #f5f4ff !important; }
+    .doc-row {
+        background: #171936; border: 1px solid #303258;
+        border-radius: 12px; padding: 13px 15px; margin: 9px 0;
+    }
+    .answer-box {
+        background: #202141; border: 1px solid #454574;
+        border-radius: 15px; padding: 18px 20px; margin-top: 8px;
+    }
+    .source-pill {
+        display: inline-block; margin: 6px 6px 0 0; padding: 7px 12px;
+        border-radius: 20px; background: #123b4a; color: #62e7f3;
+        font-size: 12px; font-weight: 700;
+    }
+    .footer { text-align:center; color:#777d9f; font-size:12px; padding:24px 0 8px; }
+    div[data-testid="stRadio"] > label { display:none; }
+    div[data-testid="stRadio"] div[role="radiogroup"] { gap: 7px; }
+    div[data-testid="stRadio"] label {
+        padding: 8px 10px; border-radius: 9px; width: 100%;
+    }
+    div[data-testid="stRadio"] label:hover { background: #202141; }
+    hr { border-color: #303258; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 
-# --------------------------------------------------
-# HELPER FUNCTIONS
-# --------------------------------------------------
+# --------------------------- Data helpers ---------------------------
 
-def get_documents():
-
-    stored_data = collection.get(include=["metadatas"])
-    metadatas = stored_data.get("metadatas") or []
-
+def get_document_counts():
+    stored = collection.get(include=["metadatas"])
+    metadata_list = stored.get("metadatas") or []
     return Counter(
-        metadata["file_name"]
-        for metadata in metadatas
-        if metadata and "file_name" in metadata
+        item["file_name"]
+        for item in metadata_list
+        if item and item.get("file_name")
     )
 
 
 def get_excel_files():
+    patterns = ("*.xlsx", "*.xls", "*.xlsm")
+    files = []
+    for pattern in patterns:
+        files.extend(DATA_DIR.glob(pattern))
+    return sorted(set(files), key=lambda item: item.name.lower())
 
-    files = list(DATA_DIR.glob("*.xlsx"))
-    files += list(DATA_DIR.glob("*.xls"))
 
-    return sorted(files)
+def go_to(page_name):
+    # Streamlit runs callbacks before rebuilding the widgets on the next rerun.
+    st.session_state["navigation"] = page_name
 
 
-# --------------------------------------------------
-# SIDEBAR
-# --------------------------------------------------
+def render_metric(label, value, accent):
+    st.markdown(
+        f"""
+        <div class="metric-panel">
+          <div class="metric-label">{label}</div>
+          <div class="metric-value {accent}">{value}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_recent_documents(document_counts):
+    if not document_counts:
+        st.markdown('<div class="muted">No documents indexed yet.</div>', unsafe_allow_html=True)
+        return
+    for file_name, chunk_count in list(sorted(document_counts.items()))[:5]:
+        suffix = Path(file_name).suffix.replace(".", "").upper() or "FILE"
+        st.markdown(
+            f"""
+            <div class="doc-row">
+              <b>{suffix}</b> &nbsp; {file_name}<br>
+              <span class="muted" style="font-size:12px;">{chunk_count} chunks · Ready</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+def render_sources(sources):
+    if not sources:
+        st.info("No source passages were retrieved for this answer.")
+        return
+
+    badges = []
+    for source in sources:
+        file_type = Path(source.get("file_name", "")).suffix.replace(".", "").upper() or "DOC"
+        location = source.get("location", "Location not provided")
+        badges.append(f'<span class="source-pill">{file_type} · {location}</span>')
+    st.markdown("".join(badges), unsafe_allow_html=True)
+
+    with st.expander("View retrieved passages", expanded=False):
+        for index, source in enumerate(sources, start=1):
+            st.markdown(f"**{index}. {source.get('file_name', 'Unknown document')}**")
+            st.caption(source.get("location", "Location not provided"))
+            st.write(source.get("content", "Source text unavailable"))
+            if index != len(sources):
+                st.divider()
+
+
+# --------------------------- Sidebar navigation ---------------------------
+
+PAGES = ["Scan & Ask", "Dashboard", "My Documents", "Excel Tools"]
+if "navigation" not in st.session_state:
+    st.session_state["navigation"] = "Scan & Ask"
 
 with st.sidebar:
-
     st.markdown("# 📚 DocuMind AI")
     st.caption("INTELLIGENT DOCUMENT WORKSPACE")
-
     st.divider()
 
     page = st.radio(
-        "WORKSPACE",
-        [
-            "Dashboard",
-            "Upload Documents",
-            "AI Assistant",
-            "MCP Tools",
-            "My Documents"
-        ],
-        label_visibility="visible"
+        "Navigation",
+        PAGES,
+        key="navigation",
+        label_visibility="collapsed",
+        format_func=lambda value: {
+            "Scan & Ask": "✨  Scan & Ask",
+            "Dashboard": "▦  Dashboard",
+            "My Documents": "▤  My Documents",
+            "Excel Tools": "▥  Excel Tools",
+        }[value],
     )
 
     st.divider()
-
-    st.markdown("### AI ENGINE")
-
-    st.markdown("""
-    <div class="info-card">
-        <b>Gemini AI</b><br>
-        <small style="color:#94A3B8;">Language model</small>
-        <br><br>
-        <b>ChromaDB</b><br>
-        <small style="color:#94A3B8;">Vector database</small>
-        <br><br>
-        <b>MCP</b><br>
-        <small style="color:#94A3B8;">Tool integration</small>
-    </div>
-    """, unsafe_allow_html=True)
-
-    st.caption("DocuMind AI · 2026")
-
-
-# --------------------------------------------------
-# DASHBOARD
-# --------------------------------------------------
-
-if page == "Dashboard":
-
-    document_counts = get_documents()
-    total_chunks = sum(document_counts.values())
-
-    st.markdown(
-        '<div class="main-title">Welcome to DocuMind AI 👋</div>',
-        unsafe_allow_html=True
-    )
-
-    st.markdown(
-        '<div class="subtitle">Your intelligent document analysis workspace.</div>',
-        unsafe_allow_html=True
-    )
-
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
-        st.metric("Indexed Documents", len(document_counts))
-
-    with col2:
-        st.metric("Total Chunks", total_chunks)
-
-    with col3:
-        st.metric("Excel Files", len(get_excel_files()))
-
+    st.caption("AI ENGINE")
+    st.markdown("**Gemini AI**")
+    st.caption("Language model")
+    st.markdown("**ChromaDB**")
+    st.caption("Vector database")
+    st.markdown("**MCP**")
+    st.caption("Excel tool integration")
     st.divider()
-
-    st.markdown('<div class="section-title">Quick Actions</div>',
-                unsafe_allow_html=True)
-
-    c1, c2, c3 = st.columns(3)
-
-    with c1:
-        st.markdown("""
-        <div class="info-card">
-            <h3>📤 Upload</h3>
-            <p style="color:#94A3B8;">Upload and index your documents.</p>
-        </div>
-        """, unsafe_allow_html=True)
-
-        if st.button("Upload Documents", key="dash_upload"):
-            st.session_state["navigation"] = "Upload Documents"
-            st.rerun()
-
-    with c2:
-        st.markdown("""
-        <div class="info-card">
-            <h3>🤖 AI Assistant</h3>
-            <p style="color:#94A3B8;">Ask questions using RAG and Gemini.</p>
-        </div>
-        """, unsafe_allow_html=True)
-
-        if st.button("Open AI Assistant", key="dash_ai"):
-            st.session_state["navigation"] = "AI Assistant"
-            st.rerun()
-
-    with c3:
-        st.markdown("""
-        <div class="info-card">
-            <h3>📊 MCP Tools</h3>
-            <p style="color:#94A3B8;">Analyse Excel data with AI tools.</p>
-        </div>
-        """, unsafe_allow_html=True)
-
-        if st.button("Open MCP Tools", key="dash_mcp"):
-            st.session_state["navigation"] = "MCP Tools"
-            st.rerun()
-
-    st.markdown('<div class="section-title">Recent Documents</div>',
-                unsafe_allow_html=True)
-
-    if document_counts:
-        for file_name, chunks in list(document_counts.items())[:5]:
-            st.markdown(f"""
-            <div class="info-card">
-                📄 <b>{file_name}</b>
-                <span style="float:right;color:#A78BFA;">
-                    {chunks} chunks
-                </span>
-            </div>
-            """, unsafe_allow_html=True)
-    else:
-        st.info("No documents indexed yet. Upload your first document.")
+    st.caption("Gemini · ChromaDB · MCP")
 
 
-# --------------------------------------------------
-# UPLOAD DOCUMENTS
-# --------------------------------------------------
+# --------------------------- Scan & Ask ---------------------------
 
-elif page == "Upload Documents":
-
-    st.markdown('<div class="main-title">📤 Upload Documents</div>',
-                unsafe_allow_html=True)
+if page == "Scan & Ask":
+    counts = get_document_counts()
+    total_chunks = sum(counts.values())
+    excel_count = len(get_excel_files())
 
     st.markdown(
-        '<div class="subtitle">Upload your files and build your searchable knowledge base.</div>',
-        unsafe_allow_html=True
+        '<div class="hero-title">Scan a document. <span>Ask anything.</span></div>',
+        unsafe_allow_html=True,
     )
 
-    st.markdown("""
-    <div class="info-card">
-        <h3>Supported Formats</h3>
-        <p style="color:#94A3B8;">
-        PDF · Excel · CSV · Word · TXT
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
+    m1, m2, m3 = st.columns(3)
+    with m1:
+        render_metric("Documents", len(counts), "cyan")
+    with m2:
+        render_metric("Indexed chunks", total_chunks, "violet")
+    with m3:
+        render_metric("Excel files", excel_count, "pink")
 
-    uploaded_file = st.file_uploader(
-        "Choose your document",
-        type=["pdf", "xlsx", "xls", "csv", "docx", "txt"]
-    )
+    st.write("")
+    left, right = st.columns([0.92, 1.58], gap="medium")
 
-    if uploaded_file:
-
-        st.success(f"Selected: {uploaded_file.name}")
-
-        if st.button("🚀 Process Document", use_container_width=True):
-
-            try:
-
-                file_path = DATA_DIR / Path(uploaded_file.name).name
-
-                with open(file_path, "wb") as file:
-                    file.write(uploaded_file.getbuffer())
-
-                with st.spinner("Processing document and generating embeddings..."):
-
-                    result = process_document(uploaded_file)
-
-                st.success(result)
-                st.balloons()
-
-            except Exception as e:
-                st.error(f"Processing failed: {e}")
-
-
-# --------------------------------------------------
-# AI ASSISTANT
-# --------------------------------------------------
-
-elif page == "AI Assistant":
-
-    st.markdown('<div class="main-title">🤖 AI Document Assistant</div>',
-                unsafe_allow_html=True)
-
-    st.markdown(
-        '<div class="subtitle">Ask questions and retrieve knowledge from your documents.</div>',
-        unsafe_allow_html=True
-    )
-
-    document_counts = get_documents()
-    document_names = sorted(document_counts.keys())
-
-    if not document_names:
-
-        st.warning("No indexed documents found. Upload a document first.")
-
-    else:
-
-        selected_document = st.selectbox(
-            "Knowledge Source",
-            ["All Documents"] + document_names
+    with left:
+        st.markdown('<div class="panel">', unsafe_allow_html=True)
+        st.markdown("### 📄 Drop a file to scan")
+        st.caption("PDF, Excel, CSV, Word, TXT")
+        uploaded_file = st.file_uploader(
+            "Choose a document",
+            type=["pdf", "xlsx", "xls", "csv", "docx", "txt"],
+            label_visibility="collapsed",
+            key="scan_upload",
         )
+        if uploaded_file:
+            st.caption(f"Selected: {uploaded_file.name}")
+            if st.button("🚀 Scan and index", key="scan_process", use_container_width=True):
+                try:
+                    target_path = DATA_DIR / Path(uploaded_file.name).name
+                    target_path.write_bytes(uploaded_file.getbuffer())
+                    with st.spinner("Extracting text and indexing document..."):
+                        uploaded_file.seek(0)
+                        result = process_document(uploaded_file)
+                    st.success(result if isinstance(result, str) else "Document indexed successfully.")
+                    st.rerun()
+                except Exception as error:
+                    st.error(f"Document processing failed: {error}")
 
-        question = st.text_input(
-            "Ask your question",
-            placeholder="Example: Summarise the main points of this document..."
-        )
+        st.markdown("### Recent documents")
+        render_recent_documents(counts)
+        st.markdown("</div>", unsafe_allow_html=True)
 
-        if st.button("✨ Generate Answer", use_container_width=True):
+    with right:
+        st.markdown('<div class="panel">', unsafe_allow_html=True)
+        st.markdown("### 💬 Ask your documents")
 
-            if not question.strip():
-
-                st.warning("Please enter a question.")
-
-            else:
-
-                file_name = (
-                    None if selected_document == "All Documents"
-                    else selected_document
-                )
-
-                with st.spinner("Gemini is searching your documents..."):
-
+        document_names = sorted(counts.keys())
+        if document_names:
+            selected_document = st.selectbox(
+                "Knowledge source",
+                ["All Documents"] + document_names,
+                key="scan_knowledge_source",
+            )
+            question = st.text_input(
+                "Your question",
+                placeholder="Ask about your documents...",
+                key="scan_question",
+                label_visibility="collapsed",
+            )
+            if st.button("✨ Ask", key="scan_ask", use_container_width=True):
+                if not question.strip():
+                    st.warning("Please enter a question.")
+                else:
+                    filter_name = None if selected_document == "All Documents" else selected_document
                     try:
-
-                        answer, sources = ask_document(
-                            question,
-                            file_name=file_name
-                        )
-
-                        st.markdown("### 💡 AI Response")
-
-                        st.markdown(
-                            f'<div class="info-card">{answer}</div>',
-                            unsafe_allow_html=True
-                        )
-
-                        st.markdown("### 📚 Retrieved Sources")
-
-                        for source in sources:
-
-                            st.markdown(
-                                f"""
-                                <div class="info-card">
-                                    📄 <b>{source.get("file_name", "Unknown")}</b>
-                                    <br>
-                                    <small style="color:#A78BFA;">
-                                    Page: {source.get("page", "N/A")}
-                                    &nbsp; | &nbsp;
-                                    Sheet: {source.get("sheet_name", "N/A")}
-                                    </small>
-                                </div>
-                                """,
-                                unsafe_allow_html=True
-                            )
-
-                    except Exception as e:
-                        st.error(f"AI Assistant Error: {e}")
+                        with st.spinner("Searching relevant passages and preparing an answer..."):
+                            answer, sources = ask_document(question.strip(), file_name=filter_name)
+                        st.markdown("### 💡 AI response")
+                        st.markdown('<div class="answer-box">', unsafe_allow_html=True)
+                        st.markdown(answer)
+                        st.markdown("</div>", unsafe_allow_html=True)
+                        st.markdown("### 📚 Retrieved sources")
+                        render_sources(sources)
+                    except Exception as error:
+                        st.error(f"Unable to answer this question: {error}")
+        else:
+            st.info("Upload and index a document to start asking questions.")
+        st.markdown("</div>", unsafe_allow_html=True)
 
 
-# --------------------------------------------------
-# MCP EXCEL TOOLS
-# --------------------------------------------------
+# --------------------------- Dashboard ---------------------------
 
-elif page == "MCP Tools":
+elif page == "Dashboard":
+    counts = get_document_counts()
+    st.markdown('<div class="hero-title">Your workspace. <span>At a glance.</span></div>', unsafe_allow_html=True)
+    a, b, c = st.columns(3)
+    a.metric("Documents", len(counts))
+    b.metric("Indexed chunks", sum(counts.values()))
+    c.metric("Excel files", len(get_excel_files()))
+    st.divider()
+    st.markdown("### Quick actions")
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        st.markdown("**📄 Scan & Ask**")
+        st.caption("Upload documents and ask questions.")
+        st.button("Open Scan & Ask", key="dash_scan", on_click=go_to, args=("Scan & Ask",), use_container_width=True)
+    with c2:
+        st.markdown("**📁 My Documents**")
+        st.caption("Review and manage indexed files.")
+        st.button("Manage documents", key="dash_docs", on_click=go_to, args=("My Documents",), use_container_width=True)
+    with c3:
+        st.markdown("**📊 Excel Tools**")
+        st.caption("Analyse spreadsheets using MCP tools.")
+        st.button("Open Excel Tools", key="dash_excel", on_click=go_to, args=("Excel Tools",), use_container_width=True)
+    st.markdown("### Recent documents")
+    render_recent_documents(counts)
 
-    st.markdown('<div class="main-title">📊 MCP Excel Assistant</div>',
-                unsafe_allow_html=True)
 
-    st.markdown(
-        '<div class="subtitle">Analyse Excel data using Gemini AI and MCP tools.</div>',
-        unsafe_allow_html=True
-    )
+# --------------------------- My Documents ---------------------------
 
+elif page == "My Documents":
+    counts = get_document_counts()
+    st.markdown('<div class="hero-title">My <span>Documents.</span></div>', unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+    c1.metric("Documents", len(counts))
+    c2.metric("Indexed chunks", sum(counts.values()))
+    st.divider()
+
+    if not counts:
+        st.info("No documents found. Upload a document from Scan & Ask.")
+    else:
+        for file_name, chunk_count in sorted(counts.items()):
+            with st.container(border=True):
+                left, right = st.columns([5, 1])
+                left.markdown(f"**📄 {file_name}**")
+                left.caption(f"{Path(file_name).suffix.upper().lstrip('.')} · {chunk_count} indexed chunks")
+                if right.button("Delete", key=f"delete_{file_name}"):
+                    st.session_state["pending_delete"] = file_name
+
+        pending = st.session_state.get("pending_delete")
+        if pending:
+            st.warning(f"Delete {pending} and its indexed chunks?")
+            yes, no = st.columns(2)
+            if yes.button("Confirm delete", key="confirm_delete"):
+                collection.delete(where={"file_name": pending})
+                file_path = (DATA_DIR / Path(pending).name).resolve()
+                if file_path.parent == DATA_DIR.resolve() and file_path.is_file():
+                    file_path.unlink()
+                del st.session_state["pending_delete"]
+                st.success("Document deleted.")
+                st.rerun()
+            if no.button("Cancel", key="cancel_delete"):
+                del st.session_state["pending_delete"]
+                st.rerun()
+
+        st.divider()
+        confirm = st.checkbox("I understand that all indexed documents will be deleted.")
+        if st.button("Clear all indexed documents", disabled=not confirm):
+            for file_name in list(counts):
+                collection.delete(where={"file_name": file_name})
+                file_path = (DATA_DIR / Path(file_name).name).resolve()
+                if file_path.parent == DATA_DIR.resolve() and file_path.is_file():
+                    file_path.unlink()
+            st.success("All indexed documents have been deleted.")
+            st.rerun()
+
+
+# --------------------------- Excel Tools ---------------------------
+
+elif page == "Excel Tools":
+    st.markdown('<div class="hero-title">Excel <span>Tools.</span></div>', unsafe_allow_html=True)
+    st.caption("Ask questions about your spreadsheet. Gemini will select the appropriate MCP tool.")
     excel_files = get_excel_files()
 
     if not excel_files:
-
-        st.warning("No Excel files found in the data folder.")
-
+        st.info("No Excel files found. Upload an Excel file from Scan & Ask first.")
     else:
-
-        selected_file = st.selectbox(
-            "Select Excel File",
-            excel_files,
-            format_func=lambda file: file.name
-        )
-
-        st.markdown("### Ask your data question")
-
-        question = st.text_input(
-            "Natural language query",
-            placeholder="Calculate total Sales..."
-        )
-
-        if st.button("⚡ Run MCP Analysis", use_container_width=True):
-
+        selected_file = st.selectbox("Select Excel file", excel_files, format_func=lambda item: item.name)
+        question = st.text_input("What would you like to analyse?", placeholder="Example: Calculate total Sales")
+        if st.button("⚡ Run analysis", use_container_width=True):
             if not question.strip():
-
                 st.warning("Please enter a question.")
-
             else:
-
-                file_path = str(selected_file.resolve())
-
-                prompt = f"""
-                User question: {question}
-
-                Excel file path: {file_path}
-
-                Use the appropriate MCP tool to answer the user's question.
-                Always use the exact Excel file path provided above.
-                """
-
-                with st.spinner("Gemini is analysing your Excel file..."):
-
-                    try:
-
-                        result = asyncio.run(
-                            run_mcp_assistant(prompt)
-                        )
-
-                        st.markdown("### 📈 Analysis Result")
-
-                        st.markdown(
-                            f'<div class="info-card">{result}</div>',
-                            unsafe_allow_html=True
-                        )
-
-                    except Exception as e:
-                        st.error(f"MCP Error: {e}")
-
-
-# --------------------------------------------------
-# MY DOCUMENTS
-# --------------------------------------------------
-
-elif page == "My Documents":
-
-    st.markdown('<div class="main-title">📁 My Documents</div>',
-                unsafe_allow_html=True)
-
-    st.markdown(
-        '<div class="subtitle">Manage your indexed documents and knowledge base.</div>',
-        unsafe_allow_html=True
-    )
-
-    document_counts = get_documents()
-    total_chunks = sum(document_counts.values())
-
-    col1, col2 = st.columns(2)
-
-    col1.metric("Total Documents", len(document_counts))
-    col2.metric("Total Chunks", total_chunks)
-
-    st.divider()
-
-    if not document_counts:
-
-        st.info("No documents found.")
-
-    else:
-
-        st.markdown("### Your Documents")
-
-        for file_name, chunk_count in document_counts.items():
-
-            with st.container(border=True):
-
-                col1, col2 = st.columns([4, 1])
-
-                with col1:
-
-                    st.markdown(f"**📄 {file_name}**")
-
-                    st.caption(
-                        f"{Path(file_name).suffix.upper()} · "
-                        f"{chunk_count} indexed chunks"
-                    )
-
-                with col2:
-
-                    if st.button("Delete", key=f"delete_{file_name}"):
-
-                        st.session_state["delete_file"] = file_name
-
-        if "delete_file" in st.session_state:
-
-            file_to_delete = st.session_state["delete_file"]
-
-            st.warning(f"Confirm deletion of {file_to_delete}?")
-
-            col1, col2 = st.columns(2)
-
-            with col1:
-
-                if st.button("Confirm Delete"):
-
-                    collection.delete(
-                        where={"file_name": file_to_delete}
-                    )
-
-                    file_path = (DATA_DIR / Path(file_to_delete).name).resolve()
-
-                    if file_path.parent == DATA_DIR.resolve():
-                        if file_path.is_file():
-                            file_path.unlink()
-
-                    del st.session_state["delete_file"]
-
-                    st.success("Document deleted successfully.")
-                    st.rerun()
-
-            with col2:
-
-                if st.button("Cancel"):
-                    del st.session_state["delete_file"]
-                    st.rerun()
-
-        st.divider()
-
-        st.markdown("### ⚠️ Clear All Documents")
-
-        confirm_clear = st.checkbox(
-            "I understand that all indexed documents will be permanently deleted."
-        )
-
-        if st.button(
-            "Clear All Documents",
-            disabled=not confirm_clear
-        ):
-
-            for file_name in list(document_counts.keys()):
-
-                collection.delete(
-                    where={"file_name": file_name}
+                prompt = (
+                    f"User question: {question.strip()}\\n"
+                    f"Excel file path: {selected_file.resolve()}\\n"
+                    "Use the appropriate MCP tool and the exact file path above."
                 )
+                try:
+                    with st.spinner("Gemini is analysing the spreadsheet..."):
+                        result = asyncio.run(run_mcp_assistant(prompt))
+                    st.markdown("### 📈 Analysis result")
+                    st.markdown('<div class="answer-box">', unsafe_allow_html=True)
+                    st.write(result)
+                    st.markdown("</div>", unsafe_allow_html=True)
+                except Exception as error:
+                    st.error(f"MCP analysis failed: {error}")
 
-                file_path = (DATA_DIR / Path(file_name).name).resolve()
-
-                if file_path.parent == DATA_DIR.resolve():
-                    if file_path.is_file():
-                        file_path.unlink()
-
-            st.success("All indexed documents deleted.")
-            st.rerun()
-
-
-# --------------------------------------------------
-# FOOTER
-# --------------------------------------------------
-
-st.divider()
 
 st.markdown(
-    """
-    <div class="footer">
-        DocuMind AI · Intelligent Document Analysis<br>
-        Powered by Gemini AI · RAG · ChromaDB · MCP
-    </div>
-    """,
-    unsafe_allow_html=True
+    '<div class="footer">DocuMind AI · Intelligent Document Analysis · Powered by Gemini AI, RAG, ChromaDB and MCP</div>',
+    unsafe_allow_html=True,
 )

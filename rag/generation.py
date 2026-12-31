@@ -4,35 +4,40 @@ from rag.embeddings import generate_embeddings
 from rag.vector_store import search_documents
 
 
-client = genai.Client(
-    api_key=api_key
-)
+client = genai.Client(api_key=api_key)
 
 
-def generate_answer(question,context):
-    
+def generate_answer(question: str, context: str) -> str:
     prompt = f"""
-    Answer the question using only the provided context.
+You are DocuMind AI, a helpful document-analysis assistant.
 
-    If the answer is not available in the context,
-    clearly say that the information is not available.
+Answer the user's question using only the supplied document context.
+- Give a direct answer first.
+- Use short paragraphs and bullet points when useful.
+- Explain technical terms in simple language.
+- Do not invent facts or use outside knowledge.
+- If the context does not contain the answer, clearly say:
+  "I couldn't find this information in the selected document(s)."
+- Do not mention that you searched the web or used sources unless the context says so.
 
-    Context:
-    {context}
+DOCUMENT CONTEXT:
+{context}
 
-    Question:
-    {question}
-    """
-    
+USER QUESTION:
+{question}
+
+Write a clear, user-friendly answer in Markdown.
+"""
+
     response = client.models.generate_content(
         model="gemini-3.6-flash",
-        contents= prompt
+        contents=prompt
     )
-    
-    return response.text
 
-def ask_document(question, file_name=None):
+    return response.text or "I couldn't generate an answer. Please try again."
 
+
+def ask_document(question: str, file_name: str = None):
     query_embedding = generate_embeddings([question])[0]
 
     results = search_documents(
@@ -41,30 +46,44 @@ def ask_document(question, file_name=None):
         file_name=file_name
     )
 
-    documents = results["documents"][0]
-    metadatas = results["metadatas"][0]
+    documents = (results.get("documents") or [[]])[0]
+    metadatas = (results.get("metadatas") or [[]])[0]
+    distances = (results.get("distances") or [[]])[0]
 
     if not documents:
-        return "No relevant information found in the selected document.", []
-
-    context_parts = []
-
-    for document, metadata in zip(documents, metadatas):
-
-        source = metadata.get("file_name", "Unknown file")
-
-        if "page" in metadata:
-            source += f", Page {metadata['page']}"
-
-        if "sheet_name" in metadata:
-            source += f", Sheet {metadata['sheet_name']}"
-
-        context_parts.append(
-            f"Source: {source}\nContent: {document}"
+        return (
+            "I couldn't find relevant information in the selected document(s). "
+            "Try asking a more specific question or upload the required document.",
+            []
         )
 
-    context = "\n\n".join(context_parts)
+    context_parts = []
+    sources = []
 
+    for index, (document, metadata) in enumerate(zip(documents, metadatas)):
+        metadata = metadata or {}
+        source_name = metadata.get("file_name", "Unknown document")
+
+        location_parts = []
+        if metadata.get("page") is not None:
+            location_parts.append(f"Page {metadata['page']}")
+        if metadata.get("sheet_name"):
+            location_parts.append(f"Sheet: {metadata['sheet_name']}")
+
+        location = " · ".join(location_parts) if location_parts else "Location not provided"
+        context_parts.append(
+            f"Source {index + 1}: {source_name} ({location})\n{document}"
+        )
+
+        source = dict(metadata)
+        source["file_name"] = source_name
+        source["content"] = document
+        source["location"] = location
+        if index < len(distances):
+            source["distance"] = distances[index]
+        sources.append(source)
+
+    context = "\n\n---\n\n".join(context_parts)
     answer = generate_answer(question, context)
 
-    return answer, metadatas
+    return answer, sources
